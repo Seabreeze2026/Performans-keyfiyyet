@@ -71,24 +71,37 @@ function unflat(f) { let k = 0; return SECTIONS.map(sec => sec.criteria.map(() =
 const avg = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((p, c) => p + c, 0) / v.length : null; };
 const nx = x => [0, 1, 2].map(i => { const e = Array.isArray(x) ? x[i] : null, l = Array.isArray(e) ? e : (e && typeof e === "object" ? [e] : []); return l.filter(o => o && typeof o === "object").map(o => ({ t: String(o.t == null ? "" : o.t), v: o.v == null ? null : Number(o.v) })); });
 const blankX = () => [[], [], []];
-const blank = () => ({ s: SECTIONS.map(s => s.criteria.map(() => null)), notes: ["", "", ""], extra: blankX(), done: false });
+const blank = () => ({ s: SECTIONS.map(s => s.criteria.map(() => null)), notes: ["", "", ""], extra: blankX(), done: false, na: false });
+// na: "Rəhbərlik keyfiyyəti" istiqaməti bu qiymətləndirmədə söndürülüb (yalnız ilk iki istiqamət hesablanır)
+const isNa = r => !!(r && r.na), NA_I = 2;
+const xAct = r => exOf(r).map((l, i) => isNa(r) && i === NA_I ? [] : l);
 function rec(id) { if (!LOC.ratings[id]) LOC.ratings[id] = blank(); const r = LOC.ratings[id]; r.extra = nx(r.extra); return r; }
 const exOf = r => nx(r && (r.extra || r.x));
 const okX = o => o && o.t && o.t.trim() && o.v >= 1 && o.v <= 10;
-function exMissing(r) { const x = exOf(r); for (let i = 0; i < 3; i++) for (let k = 0; k < x[i].length; k++) if (!okX(x[i][k])) return { i, k }; return null; }
-const exClean = r => exOf(r).map(l => l.filter(okX).slice(0, 10).map(o => ({ t: o.t.trim().slice(0, 150), v: o.v })));
+function exMissing(r) { const x = exOf(r); for (let i = 0; i < (isNa(r) ? NA_I : 3); i++) for (let k = 0; k < x[i].length; k++) if (!okX(x[i][k])) return { i, k }; return null; }
+const exClean = r => xAct(r).map(l => l.filter(okX).slice(0, 10).map(o => ({ t: o.t.trim().slice(0, 150), v: o.v })));
 function exHTML(x, title) {
   const l = []; nx(x).forEach((arr, i) => arr.forEach(o => { if (okX(o)) l.push({ o, i }); }));
   if (!l.length) return "";
   return '<div class="card pad"><div class="hint">' + esc(title || "Əlavə meyarlar (yekun bala daxil edilib)") + "</div>" + l.map(a => '<div class="xres s' + a.i + '"><span class="hint">' + esc(SECTIONS[a.i].short) + ":</span> " + esc(a.o.t) + " · <b>" + a.o.v + " / 10</b></div>").join("") + "</div>";
 }
 const grp = e => e.add ? "add" : e.opt ? "opt" : "main";
-const filled = r => r.s.reduce((a, sec) => a + sec.filter(x => x != null).length, 0) + exOf(r).reduce((a, l) => a + l.filter(okX).length, 0);
-const totC = r => TOTAL_CRIT + exOf(r).reduce((a, l) => a + l.length, 0); // əlavə meyarlar da say-a daxildir
-const xv = r => exOf(r).map(l => l.filter(okX).map(o => o.v));
-const secAvgs = r => r.sa ? r.sa : r.s.map((sec, i) => avg(sec.concat(xv(r)[i]))); // əlavə meyarlar bölmənin ortasına əlavə meyar kimi daxildir
+const filled = r => r.s.reduce((a, sec, i) => a + (isNa(r) && i === NA_I ? 0 : sec.filter(x => x != null).length), 0) + xAct(r).reduce((a, l) => a + l.filter(okX).length, 0);
+const totC = r => TOTAL_CRIT - (isNa(r) ? SECTIONS[NA_I].criteria.length : 0) + xAct(r).reduce((a, l) => a + l.length, 0); // əlavə meyarlar da say-a daxildir
+const xv = r => xAct(r).map(l => l.filter(okX).map(o => o.v));
+const secAvgs = r => r.sa ? r.sa : r.s.map((sec, i) => isNa(r) && i === NA_I ? null : avg(sec.concat(xv(r)[i]))); // əlavə meyarlar bölmənin ortasına əlavə meyar kimi daxildir
 const W = [0.4, 0.4, 0.2], EVW = [0.6, 0.4]; // istiqamət çəkiləri: 40/40/20; qiymətləndirən çəkiləri: 60/40
-function total(r) { const a = secAvgs(r); return a.some(x => x == null) ? null : a.reduce((t, v, i) => t + v * W[i], 0) * 10; }
+function total(r) {
+  if (r.tt != null) return r.tt; // bir neçə qiymətləndirənin birləşmiş balı (söndürülmüş istiqaməti olanlar varsa)
+  const a = secAvgs(r);
+  if (isNa(r)) return a[0] == null || a[1] == null ? null : (a[0] + a[1]) / 2 * 10; // 40/40 → 50/50, 100 üzərindən
+  return a.some(x => x == null) ? null : a.reduce((t, v, i) => t + v * W[i], 0) * 10;
+}
+// Balın hansı bazadan çıxdığı: neçə istiqamət, neçə meyar (əlavə meyarlar daxil)
+const basis = r => ({ nd: isNa(r) ? 2 : 3, nc: totC(r) });
+const basisTxt = r => { const b = basis(r); return b.nd + " istiqamət, " + b.nc + " meyar"; };
+const basisShort = r => { const b = basis(r); return b.nd + " ist. · " + b.nc + " mey."; };
+const sameBasis = list => list.length > 0 && list.every(r => basis(r).nd === basis(list[0]).nd && basis(r).nc === basis(list[0]).nc);
 const tone = v => v >= 80 ? "good" : v >= 65 ? "mid" : "low";
 const fmt = (v, d = 1) => v == null ? "–" : v.toFixed(d).replace(".", ",");
 const n1 = v => Number.isInteger(v) ? String(v) : fmt(v);
@@ -101,12 +114,12 @@ function band(t) {
 }
 function recommend(r) {
   const t = total(r), a = secAvgs(r), out = [], b = band(t), weakCrit = [];
-  r.s.forEach((sec, i) => sec.forEach((v, j) => { if (v <= 6) weakCrit.push({ text: SECTIONS[i].criteria[j], v }); }));
-  if (r.s.every(sec => sec.every(v => v >= 9))) {
+  r.s.forEach((sec, i) => sec.forEach((v, j) => { if (v != null && v <= 6) weakCrit.push({ text: SECTIONS[i].criteria[j], v }); }));
+  if (r.s.every(sec => sec.every(v => v == null || v >= 9))) {
     out.push("Bütün istiqamətlər üzrə qiymətlər yüksəkdir (9 və 10). İşçi nümunəvi nəticə göstərir. Təltif, mentorluq rolu və karyera inkişafı üçün namizəd kimi nəzərdən keçirilə bilər.");
     return { band: b, items: out, t, a };
   }
-  const order = a.map((v, i) => ({ v, i })).sort((x, y) => x.v - y.v), lowest = order[0], highest = order[order.length - 1];
+  const order = a.map((v, i) => ({ v, i })).filter(o => o.v != null).sort((x, y) => x.v - y.v), lowest = order[0], highest = order[order.length - 1];
   const weakSecs = order.filter(o => o.v < 7.5);
   if (weakSecs.length === 0 && lowest.v >= 8) out.push("Nəticələr bütün istiqamətlərdə sabit və yüksəkdir. Mövcud səviyyəni qorumaq və növbəti dövr üçün daha iddialı hədəf qoymaq tövsiyə olunur.");
   weakSecs.forEach(o => {
@@ -123,9 +136,17 @@ function recommend(r) {
   if (t < 60) out.push("Yekun bal 60-dan aşağıdır. Fərdi inkişaf planı hazırlanmalı və 3 ay sonra təkrar qiymətləndirmə aparılmalıdır.");
   return { band: b, items: out, t, a };
 }
-const combine = (list, ws) => { const w = ws || list.map(() => 1); const base = SECTIONS.map((sec, i) => sec.criteria.map((_, j) => { let t = 0, sw = 0; list.forEach((r, k) => { t += r.s[i][j] * w[k]; sw += w[k]; }); return sw ? t / sw : null; }));
-  const sa = SECTIONS.map((_, i) => { let t = 0, sw = 0; list.forEach((r, k) => { t += secAvgs(r)[i] * w[k]; sw += w[k]; }); return sw ? t / sw : null; }); return { s: base, sa }; };
-const validR = r => r && r.done && Array.isArray(r.s) && r.s.length === 3 && r.s.every((x, i) => Array.isArray(x) && x.length === SECTIONS[i].criteria.length && x.every(v => Number.isInteger(v) && v >= 1 && v <= 10));
+const combine = (list, ws) => {
+  const w = ws || list.map(() => 1);
+  const base = SECTIONS.map((sec, i) => sec.criteria.map((_, j) => { let t = 0, sw = 0; list.forEach((r, k) => { if (isNa(r) && i === NA_I) return; t += r.s[i][j] * w[k]; sw += w[k]; }); return sw ? t / sw : null; }));
+  const sa = SECTIONS.map((_, i) => { let t = 0, sw = 0; list.forEach((r, k) => { const v = secAvgs(r)[i]; if (v == null) return; t += v * w[k]; sw += w[k]; }); return sw ? t / sw : null; });
+  const c = { s: base, sa };
+  if (list.some(isNa)) { let t = 0, sw = 0; list.forEach((r, k) => { const v = total(r); if (v == null) return; t += v * w[k]; sw += w[k]; }); c.tt = sw ? t / sw : null; } // hər qiymətləndirənin 100-lük balı 60/40 çəki ilə birləşir
+  return c;
+};
+const validR = r => r && r.done && Array.isArray(r.s) && r.s.length === 3 && r.s.every((x, i) => Array.isArray(x) && x.length === SECTIONS[i].criteria.length && ((isNa(r) && i === NA_I) || x.every(v => Number.isInteger(v) && v >= 1 && v <= 10)));
+// serverdən gələn qiymət: söndürülmüş istiqamətin balları boşdur
+const fromSrv = r => { const s = unflat(r.s), na = !!r.na; if (na) s[NA_I] = s[NA_I].map(() => null); return { s, na, notes: r.n || ["", "", ""], extra: nx(r.x), done: true, synced: true, srv: true, at: r.at }; };
 
 /* ---------- RƏHBƏR: giriş və sinxronlaşma ---------- */
 async function doLogin(id, pin, silent) {
@@ -138,13 +159,13 @@ async function doLogin(id, pin, silent) {
     loadLoc(); setPeers(j);
     const srv = {}; j.ratings.forEach(r => { srv[r.e] = r; });
     Object.keys(LOC.ratings).forEach(k => { const r = LOC.ratings[k]; if (r.done && r.synced && !srv[k]) LOC.ratings[k] = blank(); });
-    Object.keys(srv).forEach(k => { const r = srv[k]; LOC.ratings[k] = { s: unflat(r.s), notes: r.n || ["", "", ""], extra: nx(r.x), done: true, synced: true, at: r.at }; });
+    Object.keys(srv).forEach(k => { LOC.ratings[k] = fromSrv(srv[k]); });
     saveLoc(); lsSet("sbp3_last", id); ssSet("sbp3_sess", JSON.stringify({ ev: id, pin }));
     S.view = "form"; S.dept = ""; S.unit = "all"; S.emp = null; S.busy = false; render(); syncAll(); return;
   } catch (e) { if (!silent) S.loginErr = e.message; ssSet("sbp3_sess", null); }
   S.busy = false; render();
 }
-function setPeers(j) { PEER = {}; (j.peers || []).forEach(r => { PEER[r.e] = { s: unflat(r.s), n: r.n, x: r.x, vn: r.vn, at: r.at, done: true }; }); }
+function setPeers(j) { PEER = {}; (j.peers || []).forEach(r => { const q = fromSrv(r); PEER[r.e] = { s: q.s, na: q.na, n: r.n, x: r.x, vn: r.vn, at: r.at, done: true }; }); }
 async function refreshPeers() { try { setPeers(await api("login", { ev: S.ev, pin: S.pin })); } catch (e) {} }
 async function syncAll() {
   if (!S.ev || S.syncing) return;
@@ -152,7 +173,7 @@ async function syncAll() {
   if (!pend.length) return;
   S.syncing = true; S.syncMsg = ""; if (S.view !== "form") renderSheet();
   for (const [eid, r] of pend) {
-    try { const j = await api("save", { ev: S.ev, pin: S.pin, emp: eid, s: flat(r.s), n: r.notes, x: exClean(r) }); r.synced = true; r.at = j.at || r.at; saveLoc(); }
+    try { const j = await api("save", { ev: S.ev, pin: S.pin, emp: eid, s: flat(r.s), n: r.notes, x: exClean(r), na: isNa(r) ? 1 : 0 }); r.synced = true; r.srv = true; r.at = j.at || r.at; saveLoc(); }
     catch (e) { S.syncMsg = "Mərkəzə göndərmək alınmadı: " + e.message; break; }
   }
   S.syncing = false; if (S.view !== "form") render(); else render_queueOnly();
@@ -176,7 +197,7 @@ const sameGrp = e => scoped().filter(x => grp(x) === grp(e));
 const reqEmps = () => EMPS.filter(e => grp(e) === "main");
 const curEmp = () => { const l = scoped(); return l.find(e => e.id === S.emp) || l[0]; };
 const LOGO = '<svg viewBox="0 0 54 34" aria-hidden="true"><path d="M2 12c8-9 16-9 24-3s16 5 26-3" fill="none" stroke="#7de8f0" stroke-width="3.2" stroke-linecap="round"/><path d="M2 21c8-9 16-9 24-3s16 5 26-3" fill="none" stroke="#3fc3d4" stroke-width="3.2" stroke-linecap="round"/><path d="M2 30c8-9 16-9 24-3s16 5 26-3" fill="none" stroke="#1b9cb5" stroke-width="3.2" stroke-linecap="round"/></svg>';
-const head = right => '<div class="band"><div class="band-in"><div class="logo">' + LOGO + '<b>SEABREEZE</b><i></i><span>Performansın İdarə Edilməsi</span></div>' + (right || "") + '</div></div><div class="pagetitle"><h1>Fərdi keyfiyyətlərin qiymətləndirilməsi</h1><small>sayt v18</small></div>';
+const head = right => '<div class="band"><div class="band-in"><div class="logo">' + LOGO + '<b>SEABREEZE</b><i></i><span>Performansın İdarə Edilməsi</span></div>' + (right || "") + '</div></div><div class="pagetitle"><h1>Fərdi keyfiyyətlərin qiymətləndirilməsi</h1><small>sayt v19</small></div>';
 function gauge(t) {
   const R = 62, C = 2 * Math.PI * R, tn = tone(t);
   return '<div class="gauge"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="' + R + '" fill="none" stroke="var(--line)" stroke-width="12"/><circle cx="75" cy="75" r="' + R + '" fill="none" stroke="var(--' + tn + ')" stroke-width="12" stroke-linecap="round" stroke-dasharray="' + (C * t / 100).toFixed(1) + " " + C.toFixed(1) + '"/></svg><div class="num"><b>' + fmt(t) + "</b><span>/ 100</span></div></div>";
@@ -262,7 +283,16 @@ function renderSheet() {
   if (S.view === "result") { dock.hidden = true; el.innerHTML = resultHTML(e, r); return; }
   let h = '<div class="card who"><h2>' + esc(e.name) + "</h2>" + cell("Vəzifə", e.pos) + cell("Struktur bölmə", e.dept + (e.unit ? " · " + e.unit : "")) + (filled(r) ? resetCtl(e.id, "Bu işçinin qiymətlərini sıfırla") : "") + delCtl(e) + "</div>";
   SECTIONS.forEach((s, i) => {
-    h += '<div class="card sx s' + i + '"><div class="sec-head"><h3>' + esc(s.title) + '</h3><span class="sec-avg" data-avg="' + i + '">Orta: ' + fmt(secAvgs(r)[i]) + "</span></div>";
+    const off = isNa(r) && i === NA_I;
+    h += '<div class="card sx s' + i + (off ? " off" : "") + '"><div class="sec-head"><h3>' + esc(s.title) + '</h3><span class="sec-avg" data-avg="' + i + '">' + (off ? "Söndürülüb" : "Orta: " + fmt(secAvgs(r)[i])) + "</span></div>";
+    if (i === NA_I) {
+      const lock = !!r.srv;
+      h += '<div class="na-box"><label class="na-sw"><input type="checkbox" data-na="1"' + (off ? " checked" : "") + (lock ? " disabled" : "") + "><span>Bu işçi üçün rəhbərlik keyfiyyəti qiymətləndirilməsin</span></label>" +
+        '<p class="hint">' + (lock ? "Bu işçinin qiymətləndirməsi artıq mərkəzə göndərilib, bu seçimi dəyişmək olmur. Dəyişmək üçün işçinin qiymətlərini sıfırlamaq lazımdır."
+          : off ? "Bu istiqamət söndürülüb. Bal yalnız ilk iki istiqamət üzrə (" + totC(r) + " meyar) 100 üzərindən hesablanacaq. Əvvəl yazdığınız rəhbərlik balları (varsa) hesaba qatılmır."
+          : "Seçsəniz bu istiqamət söndürülür və bal yalnız ilk iki istiqamət üzrə 100 üzərindən hesablanır.") + "</p></div>";
+    }
+    if (off) { h += "</div>"; return; }
     s.criteria.forEach((c, j) => {
       h += '<div class="crit"><div class="t">' + esc(c) + '</div><fieldset class="scale"><legend>' + esc(c) + " (10 üzərindən)</legend>";
       for (let v = 1; v <= 10; v++) { const id = "r" + i + "-" + j + "-" + v; h += '<input type="radio" name="r' + i + "-" + j + '" id="' + id + '" data-s="' + i + '" data-c="' + j + '" value="' + v + '"' + (r.s[i][j] === v ? " checked" : "") + '><label for="' + id + '">' + v + "</label>"; }
@@ -319,15 +349,15 @@ function resetCtl(id, label) {
 function updateDock() {
   const e = curEmp(); if (!e || S.view !== "form") return;
   const r = rec(e.id), n = filled(r), list = scoped(), gl = sameGrp(e), last = gl.findIndex(x => x.id === e.id) === gl.length - 1, xm = exMissing(r);
-  const a = secAvgs(r), t = a.every(x => x != null) ? total(r) : null, dock = $("dock");
+  const a = secAvgs(r), t = total(r), dock = $("dock");
   dock.hidden = false;
   dock.innerHTML = '<div class="dock-in"><div class="live"><span>Dolduruldu <b>' + n + " / " + totC(r) + "</b></span><span>Cari bal <b>" + (t == null ? "–" : fmt(t)) + '</b> / 100</span></div><button class="btn primary" data-act="' + (n < totC(r) ? "gap" : xm ? "xgap" : "save") + '">' + (n < totC(r) ? "Boş qalan meyara keç (" + (totC(r) - n) + ")" : xm ? "Əlavə meyar üçün bal seçin" : last ? "Saxla və nəticəyə bax" : "Saxla və növbəti işçiyə keç") + "</button></div>";
-  SECTIONS.forEach((s, i) => { const x = document.querySelector('[data-avg="' + i + '"]'); if (x) x.textContent = "Orta: " + fmt(a[i]); });
+  SECTIONS.forEach((s, i) => { const x = document.querySelector('[data-avg="' + i + '"]'); if (x) x.textContent = isNa(r) && i === NA_I ? "Söndürülüb" : "Orta: " + fmt(a[i]); });
 }
 function resultBlock(r) {
   const x = recommend(r);
-  let h = '<div class="card result">' + gauge(x.t) + '<div class="result-body"><div><span class="verdict ' + x.band.tone + '">' + esc(x.band.name) + '</span></div><div class="secbars">';
-  SECTIONS.forEach((s, i) => { h += '<div class="r s' + i + '"><span>' + esc(s.title) + "</span><b>" + fmt(x.a[i]) + '</b><div class="bar"><i style="width:' + x.a[i] * 10 + '%"></i></div></div>'; });
+  let h = '<div class="card result">' + gauge(x.t) + '<div class="result-body"><div><span class="verdict ' + x.band.tone + '">' + esc(x.band.name) + '</span></div><div class="basis">Bal 100 üzərindən, <b>' + esc(basisTxt(r)) + "</b> əsasında hesablanıb" + (isNa(r) ? " (rəhbərlik keyfiyyəti qiymətləndirilməyib)" : "") + '.</div><div class="secbars">';
+  SECTIONS.forEach((s, i) => { h += x.a[i] == null ? '<div class="r s' + i + ' off"><span>' + esc(s.title) + "</span><b>–</b><div class=\"hint\" style=\"grid-column:1/-1\">Qiymətləndirilməyib</div></div>" : '<div class="r s' + i + '"><span>' + esc(s.title) + "</span><b>" + fmt(x.a[i]) + '</b><div class="bar"><i style="width:' + x.a[i] * 10 + '%"></i></div></div>'; });
   return h + '</div></div></div><div class="card"><div class="sec-head"><h3>Tövsiyələr</h3></div><div class="pad"><ul class="recs">' + x.items.map(i => "<li>" + esc(i) + "</li>").join("") + "</ul></div></div>";
 }
 function syncBadge(r) {
@@ -343,8 +373,8 @@ function resultHTML(e, r) {
 function peerCard(e) {
   const p = PEER[e.id]; if (!p || !validR(p)) return "";
   let h = '<div class="card"><div class="sec-head"><h3>Qiymətləndirən 2-nin qiymətləndirməsi</h3></div><div class="pad"><div class="hint">' + esc(p.vn) + '</div><div class="secbars">';
-  SECTIONS.forEach((sec, i) => { const a = secAvgs(p)[i]; h += '<div class="r s' + i + '"><span>' + esc(sec.title) + "</span><b>" + fmt(a) + '</b><div class="bar"><i style="width:' + a * 10 + '%"></i></div></div>'; });
-  h += "</div><p><b>Bal: " + fmt(total(p)) + " / 100</b></p>";
+  SECTIONS.forEach((sec, i) => { const a = secAvgs(p)[i]; h += a == null ? '<div class="r s' + i + ' off"><span>' + esc(sec.title) + "</span><b>–</b><div class=\"hint\" style=\"grid-column:1/-1\">Qiymətləndirilməyib</div></div>" : '<div class="r s' + i + '"><span>' + esc(sec.title) + "</span><b>" + fmt(a) + '</b><div class="bar"><i style="width:' + a * 10 + '%"></i></div></div>'; });
+  h += "</div><p><b>Bal: " + fmt(total(p)) + ' / 100</b> <span class="hint">(' + esc(basisTxt(p)) + ")</span></p>";
   p.n.forEach((t, i) => { if (t && String(t).trim()) h += '<div class="hint">' + esc(SECTIONS[i].short) + " üzrə qeyd</div>" + esc(t); });
   h += "</div></div>";
   return h + exHTML(p.x, "Qiymətləndirən 2-nin əlavə meyarları");
@@ -359,12 +389,12 @@ function mineHTML() {
   else h += '<p class="hint" style="margin:0">Hələ heç bir işçi qiymətləndirilməyib.</p>';
   const hasPeer = Object.keys(PEER).length;
   h += (done.length ? resetCtl("all", "Bütün qiymətlərimi sıfırla") : "") + '</div><div class="card tablebox"><table><thead><tr><th>İşçi</th><th>Struktur bölmə</th>' + SECTIONS.map(s => '<th class="num">' + esc(s.short) + "</th>").join("") + '<th class="num">Bal / 100</th>' + (hasPeer ? '<th class="num">Qiymətləndirən 2-nin balı</th>' : "") + "</tr></thead><tbody>";
-  const peerTd = e => hasPeer ? '<td class="num">' + (PEER[e.id] ? fmt(total(PEER[e.id])) + '<div class="hint">' + esc(PEER[e.id].vn) + "</div>" : "–") + "</td>" : "";
+  const peerTd = e => hasPeer ? '<td class="num">' + (PEER[e.id] ? fmt(total(PEER[e.id])) + '<div class="hint">' + esc(PEER[e.id].vn) + " · " + esc(basisShort(PEER[e.id])) + "</div>" : "–") + "</td>" : "";
   const tag = e => grp(e) === "opt" ? '<span class="tag">Digər</span>' : grp(e) === "add" ? '<span class="tag">Əlavə etdiyim</span>' : "";
   ord.forEach(e => {
     const r = rec(e.id);
     if (!validR(r)) { h += '<tr><td><a href="#" data-emp="' + e.id + '" data-go="1">' + esc(e.name) + "</a>" + tag(e) + "</td><td>" + esc(e.unit || e.dept) + '</td><td colspan="4" class="hint">' + (grp(e) === "main" ? "Qiymətləndirilməyib" : "Qiymətləndirilməyib (könüllü)") + "</td>" + peerTd(e) + "</tr>"; return; }
-    h += '<tr><td><a href="#" data-emp="' + e.id + '" data-go="1">' + esc(e.name) + "</a>" + tag(e) + "</td><td>" + esc(e.unit || e.dept) + "</td>" + secAvgs(r).map(v => '<td class="num">' + fmt(v) + "</td>").join("") + '<td class="num"><b>' + fmt(total(r)) + "</b></td>" + peerTd(e) + "</tr>";
+    h += '<tr><td><a href="#" data-emp="' + e.id + '" data-go="1">' + esc(e.name) + "</a>" + tag(e) + "</td><td>" + esc(e.unit || e.dept) + "</td>" + secAvgs(r).map(v => '<td class="num">' + fmt(v) + "</td>").join("") + '<td class="num"><b>' + fmt(total(r)) + '</b><div class="hint">' + esc(basisShort(r)) + "</div></td>" + peerTd(e) + "</tr>";
   });
   return h + "</tbody></table></div>";
 }
@@ -374,7 +404,7 @@ async function loadHr(pin) {
   const j = await api("hr_data", { pin: pin || S.hrPin });
   EVS = j.evs.map(a => ({ id: a[0], name: a[1] }));
   EMPS = j.emps.map(a => ({ id: a[0], dept: a[1], unit: a[2], name: a[3], pos: a[4], evs: [a[5], a[6]].filter(Boolean), add: a[7] || "" }));
-  RAT = {}; j.ratings.forEach(r => { RAT[r.e + "__" + r.v] = { e: r.e, v: r.v, s: unflat(r.s), n: r.n, x: r.x, at: r.at, done: true }; });
+  RAT = {}; j.ratings.forEach(r => { const q = fromSrv(r); RAT[r.e + "__" + r.v] = { e: r.e, v: r.v, s: q.s, na: q.na, n: r.n, x: r.x, at: r.at, done: true }; });
   APPR = {}; Object.keys(j.approvals).forEach(k => { APPR[k] = { at: j.approvals[k] }; });
   S.hrAt = new Date();
 }
@@ -449,24 +479,25 @@ function resultsHTML(per) {
   let h = '<div class="actions"><div class="field" style="min-width:260px"><label for="r-dept">Departament</label><select id="r-dept"><option value="all">Hamısı</option>' + depts.map(d => '<option value="' + esc(d) + '"' + (d === S.rdept ? " selected" : "") + ">" + esc(d) + "</option>").join("") + '</select></div><label style="display:flex;gap:8px;align-items:center;align-self:flex-end"><input type="checkbox" id="r-all"' + (S.showAll ? " checked" : "") + '> Təsdiqlənməmiş qiymətləri də göstər</label><button class="btn primary" data-act="csv" style="align-self:flex-end">Excel üçün yüklə (CSV)</button></div>';
   h += '<div class="card tablebox"><table><thead><tr><th>İşçi</th><th>Struktur bölmə</th><th class="num">1-ci qiymətləndirən</th><th class="num">2-ci qiymətləndirən</th><th class="num">Yekun bal</th><th>Nəticə</th><th></th></tr></thead><tbody>';
   rows.forEach(p => {
-    const sc = p.e.evs.map(v => { const r = RAT[p.e.id + "__" + v]; return validR(r) ? (S.showAll || evStatus(v) === "approved" ? fmt(total(r)) : '<span class="hint">təsdiq gözlənir</span>') : "–"; });
+    const sc = p.e.evs.map(v => { const r = RAT[p.e.id + "__" + v]; return validR(r) ? (S.showAll || evStatus(v) === "approved" ? fmt(total(r)) + '<div class="hint">' + esc(basisShort(r)) + "</div>" : '<span class="hint">təsdiq gözlənir</span>') : "–"; });
     const f = finalOf(p);
-    h += "<tr><td>" + esc(p.e.name) + (p.e.add ? '<span class="tag">' + (p.e.evs[0] === p.e.add ? "Qiymətləndirən 1" : "Qiymətləndirən 2") + " əlavə edib</span>" : "") + '<div class="hint">' + esc(p.e.pos) + "</div></td><td>" + esc(p.e.unit || p.e.dept) + '</td><td class="num">' + sc[0] + '</td><td class="num">' + (p.e.evs.length > 1 ? sc[1] : '<span class="hint">yoxdur</span>') + '</td><td class="num"><b>' + (f ? fmt(f.t) : "–") + "</b>" + (f && !p.full ? '<div class="hint">müvəqqəti</div>' : "") + "</td><td>" + (f ? '<span class="verdict ' + f.x.band.tone + '">' + esc(f.x.band.name) + "</span>" : '<span class="hint">gözlənilir</span>') + "</td><td>" + (f ? '<button class="btn small" data-det="' + p.e.id + '">' + (S.det === p.e.id ? "Bağla" : "Bax") + "</button>" : "") + "</td></tr>";
+    h += "<tr><td>" + esc(p.e.name) + (p.e.add ? '<span class="tag">' + (p.e.evs[0] === p.e.add ? "Qiymətləndirən 1" : "Qiymətləndirən 2") + " əlavə edib</span>" : "") + '<div class="hint">' + esc(p.e.pos) + "</div></td><td>" + esc(p.e.unit || p.e.dept) + '</td><td class="num">' + sc[0] + '</td><td class="num">' + (p.e.evs.length > 1 ? sc[1] : '<span class="hint">yoxdur</span>') + '</td><td class="num"><b>' + (f ? fmt(f.t) : "–") + "</b>" + (f ? '<div class="hint">' + (sameBasis(p.rs) ? esc(basisShort(p.rs[0])) : "fərqli baza (" + p.rs.map(basisShort).join(" / ") + ")") + "</div>" : "") + (f && !p.full ? '<div class="hint">müvəqqəti</div>' : "") + "</td><td>" + (f ? '<span class="verdict ' + f.x.band.tone + '">' + esc(f.x.band.name) + "</span>" : '<span class="hint">gözlənilir</span>') + "</td><td>" + (f ? '<button class="btn small" data-det="' + p.e.id + '">' + (S.det === p.e.id ? "Bağla" : "Bax") + "</button>" : "") + "</td></tr>";
     if (f && S.det === p.e.id) h += '<tr><td colspan="7" style="background:var(--bg,#f6f8fb)">' + detailHTML(p, f) + "</td></tr>";
   });
   return h + "</tbody></table></div>";
 }
 function detailHTML(p, f) {
   const cols = p.e.evs.map((v, k) => { const r = RAT[p.e.id + "__" + v]; return { v, r, ok: !!r && p.rs.includes(r), w: p.e.evs.length > 1 ? EVW[k] : 1 }; });
-  const nm = c => esc(EV(c.v).name) + '<div class="hint">çəki ' + Math.round(c.w * 100) + "%</div>";
-  let h = '<div class="pad"><b>' + esc(p.e.name) + "</b> · " + esc(p.e.pos) + '<div class="hint">İstiqamət çəkiləri: ' + SECTIONS.map((s, i) => esc(s.short) + " " + Math.round(W[i] * 100) + "%").join(", ") + (!p.full ? ". Diqqət: məcburi qiymətləndirən tamamlamayıb, bal müvəqqətidir." : "") + "</div></div>";
+  const nm = c => esc(EV(c.v).name) + '<div class="hint">çəki ' + Math.round(c.w * 100) + "%" + (c.ok ? " · " + esc(basisShort(c.r)) : "") + "</div>";
+  let h = '<div class="pad"><b>' + esc(p.e.name) + "</b> · " + esc(p.e.pos) + '<div class="hint">İstiqamət çəkiləri: ' + SECTIONS.map((s, i) => esc(s.short) + " " + Math.round(W[i] * 100) + "%").join(", ") + (!p.full ? ". Diqqət: məcburi qiymətləndirən tamamlamayıb, bal müvəqqətidir." : "") + (p.rs.some(isNa) ? ". Rəhbərlik keyfiyyəti söndürülmüş qiymətləndirmələrdə bal yalnız ilk iki istiqamət üzrə 100 üzərindən hesablanıb; yekun bal hər qiymətləndirənin 100-lük balının çəkili ortasıdır." : "") + "</div></div>";
   h += '<div class="tablebox"><table><thead><tr><th>Meyar</th>' + cols.map(c => '<th class="num">' + nm(c) + "</th>").join("") + '<th class="num">Yekun</th></tr></thead><tbody>';
   SECTIONS.forEach((sec, i) => {
     h += '<tr class="s' + i + '"><td colspan="' + (cols.length + 2) + '"><b>' + esc(sec.title) + " (" + Math.round(W[i] * 100) + "%)</b></td></tr>";
-    sec.criteria.forEach((cr, j) => { h += "<tr><td>" + esc(cr) + "</td>" + cols.map(c => '<td class="num">' + (c.ok ? c.r.s[i][j] : "–") + "</td>").join("") + '<td class="num"><b>' + fmt(f.c.s[i][j]) + "</b></td></tr>"; });
+    sec.criteria.forEach((cr, j) => { h += "<tr><td>" + esc(cr) + "</td>" + cols.map(c => '<td class="num">' + (c.ok && c.r.s[i][j] != null ? c.r.s[i][j] : "–") + "</td>").join("") + '<td class="num"><b>' + fmt(f.c.s[i][j]) + "</b></td></tr>"; });
     h += '<tr><td><i>Orta</i></td>' + cols.map(c => '<td class="num">' + (c.ok ? fmt(secAvgs(c.r)[i]) : "–") + "</td>").join("") + '<td class="num"><b>' + fmt(secAvgs(f.c)[i]) + "</b></td></tr>";
   });
-  h += '<tr><td><b>Bal / 100</b></td>' + cols.map(c => '<td class="num"><b>' + (c.ok ? fmt(total(c.r)) : "–") + "</b></td>").join("") + '<td class="num"><b>' + fmt(f.t) + "</b></td></tr></tbody></table></div>";
+  h += '<tr><td><b>Bal / 100</b></td>' + cols.map(c => '<td class="num"><b>' + (c.ok ? fmt(total(c.r)) : "–") + "</b></td>").join("") + '<td class="num"><b>' + fmt(f.t) + "</b></td></tr>" +
+    '<tr><td><i>Hesablama bazası</i></td>' + cols.map(c => '<td class="num hint">' + (c.ok ? esc(basisTxt(c.r)) : "–") + "</td>").join("") + '<td class="num hint">' + (sameBasis(p.rs) ? esc(basisTxt(p.rs[0])) : "fərqli") + "</td></tr></tbody></table></div>";
   const notes = [];
   cols.forEach(c => { if (c.ok && c.r.n) c.r.n.forEach((t, i) => { if (t && String(t).trim()) notes.push("<li><b>" + esc(EV(c.v).name) + "</b> · " + esc(SECTIONS[i].short) + ": " + esc(t) + "</li>"); }); });
   const xs = [];
@@ -478,11 +509,11 @@ function detailHTML(p, f) {
 }
 function exportCSV() {
   const q = v => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"', hd = ["Departament", "Şöbə", "İşçi", "Vəzifə", "1-ci qiymətləndirən", "1-ci bal", "2-ci qiymətləndirən", "2-ci bal"];
-  SECTIONS.forEach(s => hd.push(s.short + " orta")); hd.push("Yekun bal (100)", "Nəticə", "Tövsiyələr");
+  SECTIONS.forEach(s => hd.push(s.short + " orta")); hd.push("Yekun bal (100)", "Nəticə", "Tövsiyələr", "1-ci baza", "2-ci baza");
   const rows = [hd.map(q).join(";")];
   stats().forEach(p => {
     const f = finalOf(p), sc = p.e.evs.map(v => { const r = RAT[p.e.id + "__" + v]; return validR(r) && (S.showAll || evStatus(v) === "approved") ? fmt(total(r), 2) : ""; });
-    rows.push([p.e.dept, p.e.unit, p.e.name, p.e.pos, p.e.evs[0] ? EV(p.e.evs[0]).name : "", sc[0] || "", p.e.evs[1] ? EV(p.e.evs[1]).name : "", sc[1] || ""].concat(f ? f.x.a.map(v => fmt(v, 2)) : ["", "", ""], f ? [fmt(f.t, 1), f.x.band.name, f.x.items.join(" ")] : ["", "", ""]).map(q).join(";"));
+    rows.push([p.e.dept, p.e.unit, p.e.name, p.e.pos, p.e.evs[0] ? EV(p.e.evs[0]).name : "", sc[0] || "", p.e.evs[1] ? EV(p.e.evs[1]).name : "", sc[1] || ""].concat(f ? f.x.a.map(v => fmt(v, 2)) : ["", "", ""], f ? [fmt(f.t, 1), f.x.band.name, f.x.items.join(" ")] : ["", "", ""], [0, 1].map(k => { const v = p.e.evs[k], r = v && RAT[p.e.id + "__" + v]; return validR(r) && (S.showAll || evStatus(v) === "approved") ? basisTxt(r) : ""; })).map(q).join(";"));
   });
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + rows.join("\r\n")], { type: "text/csv;charset=utf-8" })); a.download = "performans-yekun.csv"; document.body.appendChild(a); a.click(); a.remove();
 }
@@ -507,6 +538,7 @@ document.addEventListener("change", ev => {
   else if (t.id === "r-dept") { S.rdept = t.value; adminBody(); }
   else if (t.id === "a-dept") { S.addF.dept = t.value; S.addF.unit = ""; renderSheet(); }
   else if (t.id === "a-unit") { S.addF.unit = t.value; }
+  else if (t.type === "checkbox" && t.dataset.na != null) { const r = rec(curEmp().id); if (r.srv) return; r.na = t.checked; r.done = false; r.synced = false; saveLoc(); renderSheet(); }
   else if (t.type === "radio" && t.dataset.xs != null) { const r = rec(curEmp().id); r.extra[+t.dataset.xs][+t.dataset.xk].v = +t.value; r.done = false; r.synced = false; saveLoc(); updateDock(); }
   else if (t.type === "radio" && t.dataset.s != null) { const r = rec(curEmp().id); r.s[+t.dataset.s][+t.dataset.c] = +t.value; r.done = false; r.synced = false; saveLoc(); updateDock(); }
 });
@@ -535,7 +567,7 @@ document.addEventListener("click", async ev => {
   else if (act === "reset-no") { S.confirm = ""; renderSheet(); }
   else if (act === "reset-yes") doReset(b.dataset.id);
   else if (b.dataset.emp) { const e = EMP(b.dataset.emp); S.dept = e.dept; S.unit = "all"; S.emp = e.id; S.view = validR(rec(e.id)) ? "result" : "form"; render(); window.scrollTo({ top: 0 }); }
-  else if (act === "gap") { const r = rec(curEmp().id); for (let i = 0; i < r.s.length; i++) for (let j = 0; j < r.s[i].length; j++) if (r.s[i][j] == null) { const c = document.querySelector('input[name="r' + i + "-" + j + '"]').closest(".crit"); document.querySelectorAll(".crit.gap").forEach(x => x.classList.remove("gap")); c.classList.add("gap"); c.scrollIntoView({ behavior: "smooth", block: "center" }); return; } const m = exMissing(r); const c = m && document.querySelector('[data-xc="' + m.i + "-" + m.k + '"]'); if (c) { document.querySelectorAll(".crit.gap").forEach(x => x.classList.remove("gap")); c.classList.add("gap"); c.scrollIntoView({ behavior: "smooth", block: "center" }); } }
+  else if (act === "gap") { const r = rec(curEmp().id); for (let i = 0; i < r.s.length; i++) for (let j = 0; j < r.s[i].length; j++) if (r.s[i][j] == null && !(isNa(r) && i === NA_I)) { const c = document.querySelector('input[name="r' + i + "-" + j + '"]').closest(".crit"); document.querySelectorAll(".crit.gap").forEach(x => x.classList.remove("gap")); c.classList.add("gap"); c.scrollIntoView({ behavior: "smooth", block: "center" }); return; } const m = exMissing(r); const c = m && document.querySelector('[data-xc="' + m.i + "-" + m.k + '"]'); if (c) { document.querySelectorAll(".crit.gap").forEach(x => x.classList.remove("gap")); c.classList.add("gap"); c.scrollIntoView({ behavior: "smooth", block: "center" }); } }
   else if (act === "xgap") { const m = exMissing(rec(curEmp().id)); const c = m && document.querySelector('[data-xc="' + m.i + "-" + m.k + '"]'); if (c) { document.querySelectorAll(".crit.gap").forEach(x => x.classList.remove("gap")); c.classList.add("gap"); c.scrollIntoView({ behavior: "smooth", block: "center" }); } }
   else if (act === "xadd") { const r = rec(curEmp().id), i = +b.dataset.i; if (r.extra[i].length >= 10) return; r.extra[i].push({ t: "", v: null }); r.done = false; r.synced = false; saveLoc(); renderSheet(); const el = $("xt" + i + "-" + (r.extra[i].length - 1)); if (el) { el.focus(); el.scrollIntoView({ block: "center" }); } }
   else if (act === "xdel") { const r = rec(curEmp().id); r.extra[+b.dataset.i].splice(+b.dataset.k, 1); r.done = false; r.synced = false; saveLoc(); renderSheet(); }
