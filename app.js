@@ -154,7 +154,7 @@ async function doLogin(id, pin, silent) {
   try {
     const j = await api("login", { ev: id, pin });
     S.ev = id; S.pin = pin; S.admin = false;
-    EMPS = j.emps.map(a => ({ id: a[0], dept: a[1], unit: a[2], name: a[3], pos: a[4], evs: [id], opt: !!a[5], add: !!a[6], q1: !!a[7] }));
+    EMPS = j.emps.map(a => ({ id: a[0], dept: a[1], unit: a[2], name: a[3], pos: a[4], evs: [id], opt: !!a[5], add: !!a[6], q1: !!a[7], xtra: !!a[8] }));
     CAT = j.cat || {}; S.addF = null; S.addErr = ""; S.openOther = false;
     loadLoc(); setPeers(j);
     const srv = {}; j.ratings.forEach(r => { srv[r.e] = r; });
@@ -197,7 +197,7 @@ const sameGrp = e => scoped().filter(x => grp(x) === grp(e));
 const reqEmps = () => EMPS.filter(e => grp(e) === "main");
 const curEmp = () => { const l = scoped(); return l.find(e => e.id === S.emp) || l[0]; };
 const LOGO = '<svg viewBox="0 0 54 34" aria-hidden="true"><path d="M2 12c8-9 16-9 24-3s16 5 26-3" fill="none" stroke="#7de8f0" stroke-width="3.2" stroke-linecap="round"/><path d="M2 21c8-9 16-9 24-3s16 5 26-3" fill="none" stroke="#3fc3d4" stroke-width="3.2" stroke-linecap="round"/><path d="M2 30c8-9 16-9 24-3s16 5 26-3" fill="none" stroke="#1b9cb5" stroke-width="3.2" stroke-linecap="round"/></svg>';
-const head = right => '<div class="band"><div class="band-in"><div class="logo">' + LOGO + '<b>SEABREEZE</b><i></i><span>Performansın İdarə Edilməsi</span></div>' + (right || "") + '</div></div><div class="pagetitle"><h1>Fərdi keyfiyyətlərin qiymətləndirilməsi</h1><small>sayt v20</small></div>';
+const head = right => '<div class="band"><div class="band-in"><div class="logo">' + LOGO + '<b>SEABREEZE</b><i></i><span>Performansın İdarə Edilməsi</span></div>' + (right || "") + '</div></div><div class="pagetitle"><h1>Fərdi keyfiyyətlərin qiymətləndirilməsi</h1><small>sayt v21</small></div>';
 function gauge(t) {
   const R = 62, C = 2 * Math.PI * R, tn = tone(t);
   return '<div class="gauge"><svg viewBox="0 0 150 150"><circle cx="75" cy="75" r="' + R + '" fill="none" stroke="var(--line)" stroke-width="12"/><circle cx="75" cy="75" r="' + R + '" fill="none" stroke="var(--' + tn + ')" stroke-width="12" stroke-linecap="round" stroke-dasharray="' + (C * t / 100).toFixed(1) + " " + C.toFixed(1) + '"/></svg><div class="num"><b>' + fmt(t) + "</b><span>/ 100</span></div></div>";
@@ -251,7 +251,7 @@ function queueHTML() {
   if (add.length) h += '<div class="grp-title">Əlavə etdiyim əməkdaşlar (' + dn(add) + " / " + add.length + ')</div><ul class="emp-list">' + add.map(e => empLi(e)).join("") + "</ul>";
   if (opt.length) {
     h += '<button class="grp-toggle" data-act="toggle-other" aria-expanded="' + !!S.openOther + '"><span>Digər əməkdaşlar</span><span class="cnt">' + dn(opt) + " / " + opt.length + '</span><span class="chev" aria-hidden="true">▾</span></button>';
-    if (S.openOther) h += '<p class="grp-hint">Bu əməkdaşları Qiymətləndirən 2 də qiymətləndirir. Sizin üçün qiymətləndirmək məcburi deyil, istəsəniz qiymətləndirə bilərsiniz.</p><ul class="emp-list">' + opt.map(e => empLi(e)).join("") + "</ul>";
+    if (S.openOther) h += '<p class="grp-hint">Bu əməkdaşlar üçün qiymətləndirmək məcburi deyil, istəsəniz qiymətləndirə bilərsiniz.' + (opt.some(e => e.xtra) ? ' Əlavə qiymətləndirən kimi verdiyiniz bal yekun nəticəyə daxil edilmir, HR-də ayrıca məlumat kimi görünür.' : '') + '</p><ul class="emp-list">' + opt.map(e => empLi(e)).join("") + "</ul>";
   }
   return h + '<div class="queue-foot"><button class="btn block" data-act="add-open">+ İşçi əlavə et</button></div></aside>';
 }
@@ -403,7 +403,7 @@ function mineHTML() {
 async function loadHr(pin) {
   const j = await api("hr_data", { pin: pin || S.hrPin });
   EVS = j.evs.map(a => ({ id: a[0], name: a[1] }));
-  EMPS = j.emps.map(a => ({ id: a[0], dept: a[1], unit: a[2], name: a[3], pos: a[4], evs: [a[5], a[6]].filter(Boolean), add: a[7] || "" }));
+  EMPS = j.emps.map(a => ({ id: a[0], dept: a[1], unit: a[2], name: a[3], pos: a[4], evs: [a[5], a[6]].filter(Boolean), add: a[7] || "", extra: a[8] || "" }));
   RAT = {}; j.ratings.forEach(r => { const q = fromSrv(r); RAT[r.e + "__" + r.v] = { e: r.e, v: r.v, s: q.s, na: q.na, n: r.n, x: r.x, at: r.at, done: true }; });
   APPR = {}; Object.keys(j.approvals).forEach(k => { APPR[k] = { at: j.approvals[k] }; });
   S.hrAt = new Date();
@@ -474,6 +474,12 @@ function adminBody() {
   el.innerHTML = h;
 }
 function finalOf(p) { if (!p.rs.length) return null; const c = combine(p.rs, p.ws); return { c, t: total(c), x: recommend(c) }; }
+// əlavə (könüllü) qiymətləndirən: bal yalnız məlumat üçün göstərilir, yekun nəticəyə daxil deyil
+function xtraHTML(e) {
+  if (!e.extra) return "";
+  const r = RAT[e.id + "__" + e.extra];
+  return '<div class="hint">Əlavə qiymətləndirən: ' + esc(EV(e.extra) ? EV(e.extra).name : e.extra) + " — " + (validR(r) ? "<b>" + fmt(total(r)) + "</b>" + (S.showAll || evStatus(e.extra) === "approved" ? "" : " (təsdiq gözlənir)") : "qiymətləndirməyib") + " (yekuna daxil deyil)</div>";
+}
 function resultsHTML(per) {
   const depts = [...new Set(EMPS.map(hrDept))], rows = per.filter(p => S.rdept === "all" || hrDept(p.e) === S.rdept);
   let h = '<div class="actions"><div class="field" style="min-width:260px"><label for="r-dept">Departament</label><select id="r-dept"><option value="all">Hamısı</option>' + depts.map(d => '<option value="' + esc(d) + '"' + (d === S.rdept ? " selected" : "") + ">" + esc(d) + "</option>").join("") + '</select></div><label style="display:flex;gap:8px;align-items:center;align-self:flex-end"><input type="checkbox" id="r-all"' + (S.showAll ? " checked" : "") + '> Təsdiqlənməmiş qiymətləri də göstər</label><button class="btn primary" data-act="csv" style="align-self:flex-end">Excel üçün yüklə (CSV)</button></div>';
@@ -481,7 +487,7 @@ function resultsHTML(per) {
   rows.forEach(p => {
     const sc = p.e.evs.map(v => { const r = RAT[p.e.id + "__" + v]; return validR(r) ? (S.showAll || evStatus(v) === "approved" ? fmt(total(r)) + '<div class="hint">' + esc(basisShort(r)) + "</div>" : '<span class="hint">təsdiq gözlənir</span>') : "–"; });
     const f = finalOf(p);
-    h += "<tr><td>" + esc(p.e.name) + (p.e.add ? '<span class="tag">' + (p.e.evs[0] === p.e.add ? "Qiymətləndirən 1" : "Qiymətləndirən 2") + " əlavə edib</span>" : "") + '<div class="hint">' + esc(p.e.pos) + "</div></td><td>" + esc(p.e.unit || p.e.dept) + '</td><td class="num">' + sc[0] + '</td><td class="num">' + (p.e.evs.length > 1 ? sc[1] : '<span class="hint">yoxdur</span>') + '</td><td class="num"><b>' + (f ? fmt(f.t) : "–") + "</b>" + (f ? '<div class="hint">' + (sameBasis(p.rs) ? esc(basisShort(p.rs[0])) : "fərqli baza (" + p.rs.map(basisShort).join(" / ") + ")") + "</div>" : "") + (f && !p.full ? '<div class="hint">müvəqqəti</div>' : "") + "</td><td>" + (f ? '<span class="verdict ' + f.x.band.tone + '">' + esc(f.x.band.name) + "</span>" : '<span class="hint">gözlənilir</span>') + "</td><td>" + (f ? '<button class="btn small" data-det="' + p.e.id + '">' + (S.det === p.e.id ? "Bağla" : "Bax") + "</button>" : "") + "</td></tr>";
+    h += "<tr><td>" + esc(p.e.name) + (p.e.add ? '<span class="tag">' + (p.e.evs[0] === p.e.add ? "Qiymətləndirən 1" : "Qiymətləndirən 2") + " əlavə edib</span>" : "") + '<div class="hint">' + esc(p.e.pos) + "</div>" + xtraHTML(p.e) + "</td><td>" + esc(p.e.unit || p.e.dept) + '</td><td class="num">' + sc[0] + '</td><td class="num">' + (p.e.evs.length > 1 ? sc[1] : '<span class="hint">yoxdur</span>') + '</td><td class="num"><b>' + (f ? fmt(f.t) : "–") + "</b>" + (f ? '<div class="hint">' + (sameBasis(p.rs) ? esc(basisShort(p.rs[0])) : "fərqli baza (" + p.rs.map(basisShort).join(" / ") + ")") + "</div>" : "") + (f && !p.full ? '<div class="hint">müvəqqəti</div>' : "") + "</td><td>" + (f ? '<span class="verdict ' + f.x.band.tone + '">' + esc(f.x.band.name) + "</span>" : '<span class="hint">gözlənilir</span>') + "</td><td>" + (f ? '<button class="btn small" data-det="' + p.e.id + '">' + (S.det === p.e.id ? "Bağla" : "Bax") + "</button>" : "") + "</td></tr>";
     if (f && S.det === p.e.id) h += '<tr><td colspan="7" style="background:var(--bg,#f6f8fb)">' + detailHTML(p, f) + "</td></tr>";
   });
   return h + "</tbody></table></div>";
